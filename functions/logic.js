@@ -85,6 +85,10 @@ export function blueSummary({ staff = [], attendance = [], requests = [], schedu
     const r = { n: String(s.name || s.phone || '').slice(0, 40), p: String(s.phone || ''), s: String(sch.shiftStart || ''), e: String(sch.shiftEnd || '') };   // v252: p = phone (PC larke ka code isi se banata hai)
     if (a?.checkIn) { r.i = String(a.checkIn).slice(0, 10); const l = lateOnCheckIn({ attendance: a, schedule: sch, requests, date }); if (l) r.l = l; }
     if (a?.checkOut) r.o = String(a.checkOut).slice(0, 10);
+    if (a?.hasSelfie || a?.selfie) r.sf = 1;                    // v256: selfie wali (pakki) hazri
+    if (a?.hasOutSelfie) r.of = 1;
+    if (a?.via) r.v = String(a.via).slice(0, 8);                // v256: card / wa / app
+    if (s.role) r.r = String(s.role).slice(0, 24);              // v256: card par 'kaam'
     if (lv) r.lv = lv.half ? 'h' : 'f';
     if ((sch.weeklyOff || []).includes(weekday(date))) r.off = 1;
     const mine = outs.filter(o => o.phone === s.phone && o.date === date && ['approved', 'returned'].includes(o.status) && Number(o.outAt) > 0).sort((x, y) => Number(x.outAt) - Number(y.outAt));

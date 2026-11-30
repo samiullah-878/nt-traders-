@@ -210,7 +210,10 @@ async function blueSync(force = false) {
 /* ---------- v252: 🚶 WHATSAPP SE BAHAR JANE KI REQUEST (malik 14 Nov: "larka Business number par apna code likhe -> wajah chune -> roz ki pehli 2 khud manzoor,
    hamein sirf khabar · teesri se hum WhatsApp par OK karein") ----------
    Dukan ka PC (Blue Khata wa-out / hz-wa) yahan POST karta hai, WAHI chaabi (cameraPC/vault.blue.k). Yeh function sirf staffOuts likhta hai — wohi record jo app banati hai
-   (salary / report / push sab pehle jaisa). a: out {phone, reason, minutes, free} · ok / no {id, by} · back {phone, by} · in {phones, by} · unin {phone, by}. Chaabi ghalat = 403. */
+   (salary / report / push sab pehle jaisa). a: out {phone, reason, minutes, free} · ok / no {id, by} · back {phone, by} · in {phones, by} · unin {phone, by}. Chaabi ghalat = 403.
+   v256 (malik 30 Nov: 'larkon ka card — PC ke camera par scan = hazri · chhutti ka waqt fix, us ke baad scan = chhutti · link par selfie = hazri pakki · sab Blue Khata mein'):
+   in {phones, by, via: 'card'} = card scan wali hazri (ownerNote 'Card scan') · co {phone, by, early, okBy} = aaj ka Check-Out ABHI (card scan / jaldi chhutti ki ijazat)
+   · selfie {phone, img (jpeg data URL <= 300 KB), w: 'i' | 'o', d} = larke ne WhatsApp link se selfie di -> staffSelfies (aamad = date_phone, chhutti = date_phone_o) + hasSelfie / hasOutSelfie. */
 async function blueAct(b) {
   const a = String(b.a || ''), date = pkDate(), now = Date.now(), by = String(b.by || 'WhatsApp').slice(0, 60);
   const todayOf = async phone => (await rows('staffOuts', col('staffOuts').where('date', '==', date))).filter(o => o.phone === phone);
@@ -251,6 +254,7 @@ async function blueAct(b) {
     const phones = [...new Set((Array.isArray(b.phones) ? b.phones : [b.phone]).map(x => String(x || '').slice(0, 20)).filter(Boolean))].slice(0, 60);
     if (!phones.length) return { ok: false, err: 'a' };
     const [cfg, scheds] = await Promise.all([config(), schedulesMap()]), min = pkMinutes(), hhmm = String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+    const via = b.via === 'card' ? 'card' : 'wa', note = (via === 'card' ? 'Card scan (' : 'WhatsApp se (') + by + ')';   // v256
     const sc = { m10: 10, m20: 8, m30: 6, m45: 4, late: 2, ...(cfg.scores || {}) }, score = m => m <= 10 ? +sc.m10 : m <= 20 ? +sc.m20 : m <= 30 ? +sc.m30 : m <= 45 ? +sc.m45 : +sc.late;
     const res = [];
     for (const phone of phones) {
@@ -261,8 +265,8 @@ async function blueAct(b) {
       const r = await db.runTransaction(async tx => {
         const sn = await tx.get(ref), o = sn.exists ? sn.data() : null;
         if (o && o.checkIn) return { phone, st: 'had', name, t: String(o.checkIn).slice(0, 5) };
-        tx.set(ref, { id, date, phone, name, checkIn: hhmm, minutesLate: late, autoScore: auto, finalScore: auto, shiftStart: sch.shiftStart || '', ownerNote: 'WhatsApp se (' + by + ')',
-          editedAt: now, editedBy: 'whatsapp', checkInTs: null, manual: true, via: 'wa' }, { merge: true });
+        tx.set(ref, { id, date, phone, name, checkIn: hhmm, minutesLate: late, autoScore: auto, finalScore: auto, shiftStart: sch.shiftStart || '', ownerNote: note,
+          editedAt: now, editedBy: via === 'card' ? 'card' : 'whatsapp', checkInTs: null, manual: true, via }, { merge: true });
         return { phone, st: 'ok', name, t: hhmm, late };
       });
       res.push(r);
@@ -274,11 +278,37 @@ async function blueAct(b) {
     return db.runTransaction(async tx => {
       const sn = await tx.get(ref), o = sn.exists ? sn.data() : null;
       if (!o || !o.checkIn) return { ok: false, err: 'none' };
-      if (o.via !== 'wa' || !o.manual) return { ok: false, err: 'own', name: o.name || '' };
+      if (!['wa', 'card'].includes(o.via) || !o.manual) return { ok: false, err: 'own', name: o.name || '' };
       if (o.checkOut) return { ok: false, err: 'outdone', name: o.name || '' };
       tx.delete(ref);
       return { ok: true, name: o.name || '', t: String(o.checkIn).slice(0, 5) };
     });
+  }
+  // v256: 🏠 card scan = aaj ki chhutti ABHI (chhutti ke waqt ke baad, ya malik / Mubeen ne WhatsApp par jaldi chhutti ki ijazat di)
+  if (a === 'co') {
+    const phone = String(b.phone || '').slice(0, 20), ref = col('staffAttendance').doc(`${date}_${phone}`), min = pkMinutes(), hhmm = String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+    const early = !!b.early, okBy = String(b.okBy || '').slice(0, 40);
+    return db.runTransaction(async tx => {
+      const sn = await tx.get(ref), o = sn.exists ? sn.data() : null;
+      if (!o || !o.checkIn) return { ok: false, err: 'noin' };
+      if (o.checkOut) return { ok: false, err: 'had', t: String(o.checkOut).slice(0, 5), name: o.name || '' };
+      const inMin = parseTime(String(o.checkIn).slice(0, 5));
+      if (inMin != null && min < inMin) return { ok: false, err: 'time', name: o.name || '' };
+      tx.set(ref, { checkOut: hhmm, checkOutTs: null, checkOutVia: 'card', outServerAt: FieldValue.serverTimestamp(), editedAt: now, editedBy: 'card',
+        ownerNote: [String(o.ownerNote || ''), early ? `Jaldi chhutti — ijazat ${okBy || by}` : `Card scan chhutti (${by})`].filter(Boolean).join(' · ').slice(0, 220) }, { merge: true });
+      return { ok: true, t: hhmm, name: o.name || '', in: String(o.checkIn).slice(0, 5) };
+    });
+  }
+  // v256: 🤳 WhatsApp link se selfie (bina login — Blue Khata ka PC token jaanch kar yahan bhejta hai) = hazri pakki
+  if (a === 'selfie') {
+    const phone = String(b.phone || '').slice(0, 20), img = String(b.img || ''), w = b.w === 'o' ? 'o' : 'i';
+    const d = /^\d{4}-\d\d-\d\d$/.test(String(b.d || '')) ? String(b.d) : date;
+    if (!/^data:image\/jpeg;base64,/.test(img) || img.length > 300000) return { ok: false, err: 'img' };
+    const id = `${d}_${phone}`, ref = col('staffAttendance').doc(id), sn = await ref.get(), o = sn.exists ? sn.data() : null;
+    if (!o || !o.checkIn) return { ok: false, err: 'noin' };
+    await col('staffSelfies').doc(w === 'o' ? id + '_o' : id).set({ phone, date: d, selfie: img, at: now, via: 'link', w });
+    await ref.set(w === 'o' ? { hasOutSelfie: true } : { hasSelfie: true, selfieVia: 'link' }, { merge: true });
+    return { ok: true, name: o.name || '' };
   }
   return { ok: false, err: 'a' };
 }
