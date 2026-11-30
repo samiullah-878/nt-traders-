@@ -1,8 +1,7 @@
 // data.js — Firebase se baat sirf yahan hoti hai. sdk bahar se aata hai (boot.js asal SDK deta hai, test naqli).
 import {
   APP_VERSION, BUSINESS_ID, DEFAULT_CONFIG, SHOP, normalizePhone, normalizeAttendance, pkDate, pkTime24, pkMinutes, parseTime, to24,
-  monthRange, addMonths, addDays, resolveSchedule, lateMinutes, scoreForLate, salaryCalc, salarySnapshot, isMonth, isDate, shiftMinutes, salaryConfig, workMinutes, fmtTime, rosterOf, ticketMinutes, ticketSuggest, pkTimeMs
-} from './core.js';
+  monthRange, addMonths, addDays, resolveSchedule, lateMinutes, scoreForLate, salaryCalc, salarySnapshot, isMonth, isDate, shiftMinutes, salaryConfig, workMinutes, fmtTime, rosterOf, ticketMinutes, ticketSuggest, pkTimeMs, onDate } from './core.js';
 import { isOwnerUser } from './auth.js';
 import { sendNotify, appLink } from './notify.js';
 
@@ -264,7 +263,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
   function audit(tx, type, target, before, after, reason) {
     tx.set(sdk.doc(col('staffAudit')), { type, target, before: JSON.stringify(before ?? null), after: JSON.stringify(after ?? null), reason: reason || '', by: auth.currentUser.uid, byName: actor(), at: Date.now() });
   }
-  const scheduleFor = phone => resolveSchedule(state.config, state.schedules.get(phone));
+  const scheduleFor = (phone, date = '') => onDate(resolveSchedule(state.config, state.schedules.get(phone)), date);   // v257: date = us din (Juma) ki duty
   const payrollFor = (phone, month) => state.payroll.find(p => p.id === `${month}_${phone}`) || null;
   function calcFor(account, month) {
     const { from, to } = monthRange(month);
@@ -425,7 +424,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
   }
   /** Aik tap: hazir lagao. Aane ka waqt = duty shuru; pichle din ke liye jane ka waqt = duty khatam. */
   async function quickPresent(phone, date, at = '') {
-    const sch = scheduleFor(phone);
+    const sch = scheduleFor(phone, date);
     const inT = to24(at) || to24(sch.shiftStart) || '09:15';
     const outT = date < pkDate() ? (to24(sch.shiftEnd) || endFrom(inT, phone)) : '';
     await saveAttendance({ phone, date, checkIn: inT, checkOut: outT, note: 'Malik ne lagayi' });
@@ -437,7 +436,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
     guardOwner();
     let n = 0; const failed = [];
     for (const a of rows) {
-      const sch = scheduleFor(a.phone), inT = to24(a.checkIn); if (!inT || a.checkOut) continue;
+      const sch = scheduleFor(a.phone, a.date), inT = to24(a.checkIn); if (!inT || a.checkOut) continue;
       const outT = to24(sch.shiftEnd) || endFrom(inT, a.phone);
       try { await saveAttendance({ phone: a.phone, date: a.date, checkIn: inT, checkOut: outT, note: 'Check-Out bhool gaya — duty ke waqt par band', finalScore: a.finalScore ?? '' }); n++; }
       catch { failed.push(state.staff.find(s => s.phone === a.phone)?.name || a.phone); } // aik ghalat ho to baqi na rukein
@@ -459,7 +458,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
     if (checkOut && !outT) throw new Error('Jane ka waqt durust nahi.');
     if (outT && workMinutes({ checkIn: inT, checkOut: outT }) == null) throw new Error(`Jane ka waqt (${fmtTime(outT)}) aane ke waqt (${fmtTime(inT)}) se pehle hai ya 16 ghante se zyada farq hai. AM / PM check karein.`);
     const account = state.staff.find(s => s.phone === phone) || { phone, name: phone };
-    const schedule = scheduleFor(phone), id = `${date}_${phone}`;
+    const schedule = scheduleFor(phone, date), id = `${date}_${phone}`;
     const late = lateMinutes({ checkIn: inT }, schedule);
     const autoScore = scoreForLate(Math.max(0, late - Number(schedule.grace ?? 10) + 10), state.config.scores);
     await fast(async tx => {
@@ -514,7 +513,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
       if (r.kind === 'correction' && status === 'approved') {
         const ar = ref('staffAttendance', `${r.date}_${phone}`), old = await tx.get(ar);
         const p = { ownerNote: note || 'Correction manzoor', editedAt: Date.now(), editedBy: auth.currentUser.uid };
-        if (r.checkIn) { p.checkIn = to24(r.checkIn) || r.checkIn; p.checkInTs = null; p.minutesLate = lateMinutes({ checkIn: p.checkIn }, scheduleFor(phone)); }
+        if (r.checkIn) { p.checkIn = to24(r.checkIn) || r.checkIn; p.checkInTs = null; p.minutesLate = lateMinutes({ checkIn: p.checkIn }, scheduleFor(phone, r.date)); }
         if (r.checkOut) { p.checkOut = to24(r.checkOut) || r.checkOut; p.checkOutTs = null; }
         // v221: dukaan se bahar ka Check-Out — kahan se hua, record mein bhi
         if (r.via === 'outside' && r.checkOut) Object.assign(p, { checkOutVia: 'outside', checkOutLat: r.lat ?? null, checkOutLng: r.lng ?? null, checkOutDistance: r.distance ?? null, checkOutAccuracy: r.accuracy ?? null });
@@ -845,7 +844,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
   /* ---------- staff: check-in / out / request ---------- */
   async function checkIn({ selfie, gps }) {
     if (state.role !== 'staff' && state.role !== 'manager') throw new Error('Staff login zaroori hai.');
-    const phone = state.phone, schedule = scheduleFor(phone), date = pkDate(), id = `${date}_${phone}`;
+    const phone = state.phone, date = pkDate(), schedule = scheduleFor(phone, date), id = `${date}_${phone}`;
     const radius = Number(state.config.radius || SHOP.radius);
     if (!selfie) throw new Error('Pehle selfie lein.');
     if (!gps) throw new Error('Location nahi mili.');
@@ -1066,7 +1065,7 @@ export function createData({ sdk, firebaseConfig, onChange = () => {}, onProblem
     const full = (why + (String(note || '').trim() ? ' — ' + String(note).trim() : '')).slice(0, 1000);
     const write = sdk.setDoc(ref('staffRequests', id), { phone: state.phone, kind: 'early', date: row.date, to: row.date, half: '', checkIn: '', checkOut: outT, reason: full, status: 'pending', createdAt: Date.now(), by: auth.currentUser.uid });
     write.catch(e => problem('save', e));
-    const sch = scheduleFor(state.phone);
+    const sch = scheduleFor(state.phone, row.date);
     ping('leave', { title: `${me()}: jaldi jana chahta hai`, message: `${fmtTime(outT)} par (duty ${sch.shiftEnd ? fmtTime(sch.shiftEnd) + ' tak' : ''}) · ${full.slice(0, 120)} — Haan / Nahi app mein`, priority: 4, tags: ['hourglass'] });
     return settle(write);
   }

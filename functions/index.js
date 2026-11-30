@@ -7,7 +7,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest } from 'firebase-functions/v2/https';
 import { timingSafeEqual } from 'node:crypto';
 import { logger } from 'firebase-functions';
-import { pkDate, pkMinutes, parseTime, fmt12, scheduleFor, notArrived, checkoutPending, breaksOverdue, lateOnCheckIn, list, blueSummary } from './logic.js';
+import { pkDate, pkMinutes, parseTime, fmt12, scheduleFor, notArrived, checkoutPending, breaksOverdue, lateOnCheckIn, list, blueSummary, monthGrid } from './logic.js';
 
 initializeApp();
 const db = getFirestore();
@@ -95,7 +95,7 @@ async function handleTicket(event) {
 async function handleCheckIn(event) {
   const a = event.data?.data(); if (!a?.checkIn) return;
   const [cfg, own] = await Promise.all([config(), db.doc(`${BIZ}/staffSchedules/${a.phone}`).get()]);
-  const sch = scheduleFor(cfg, own.exists ? own.data() : null);
+  const sch = scheduleFor(cfg, own.exists ? own.data() : null, a.date);
   // pehli jaanch bina Firestore ke: waqt par aaya to aage kuch parhna hi nahi
   if (!lateOnCheckIn({ attendance: a, schedule: sch, date: a.date })) return;
   const requests = await rows('staffRequests', col('staffRequests').where('phone', '==', a.phone).where('kind', '==', 'leave'));
@@ -260,7 +260,7 @@ async function blueAct(b) {
     for (const phone of phones) {
       const acc = (await db.doc(`${BIZ}/staffAccounts/${phone}`).get()).data();
       if (!acc || acc.active === false) { res.push({ phone, st: 'staff' }); continue; }
-      const sch = scheduleFor(cfg, scheds[phone] || null), start = parseTime(sch.shiftStart), late = start == null ? 0 : Math.max(0, min - start), auto = score(Math.max(0, late - Number(sch.grace ?? 10) + 10));
+      const sch = scheduleFor(cfg, scheds[phone] || null, date), start = parseTime(sch.shiftStart), late = start == null ? 0 : Math.max(0, min - start), auto = score(Math.max(0, late - Number(sch.grace ?? 10) + 10));
       const id = `${date}_${phone}`, ref = col('staffAttendance').doc(id), name = String(acc.name || phone).slice(0, 80);
       const r = await db.runTransaction(async tx => {
         const sn = await tx.get(ref), o = sn.exists ? sn.data() : null;
@@ -309,6 +309,44 @@ async function blueAct(b) {
     await col('staffSelfies').doc(w === 'o' ? id + '_o' : id).set({ phone, date: d, selfie: img, at: now, via: 'link', w });
     await ref.set(w === 'o' ? { hasOutSelfie: true } : { hasSelfie: true, selfieVia: 'link' }, { merge: true });
     return { ok: true, name: o.name || '' };
+  }
+  // v257 (malik 30 Nov: 'duty ka time set karo · Friday ka alehda · har larke ka apna'): Blue Khata ke Hazri ⋮ ⏰ se.
+  //   sched {all: {s, e, fs, fe}} = sab ki duty (staffConfig/main) · {phone, own: {s, e, fs, fe}} = us larke ki apni · {phone, reset: 1} = wapas sab wali.
+  if (a === 'sched') {
+    const T = v => { const x = String(v ?? '').trim(); if (!x) return ''; const m = parseTime(x); return m == null ? null : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+    const pick = o => { const r = { s: T(o?.s), e: T(o?.e), fs: T(o?.fs), fe: T(o?.fe) }; if (Object.values(r).includes(null)) return null; return r; };
+    const audit = (target, before, after, reason) => col('staffAudit').add({ type: 'duty (Blue Khata)', target, before: JSON.stringify(before ?? null), after: JSON.stringify(after ?? null), reason, by: 'blue-khata', byName: by, at: now });
+    if (b.all) {
+      const r = pick(b.all); if (!r || !r.s || !r.e) return { ok: false, err: 'time' };
+      if (r.s === r.e || (r.fs && r.fe && r.fs === r.fe)) return { ok: false, err: 'same' };
+      const ref = db.doc(`${BIZ}/staffConfig/main`), old = (await ref.get()).data() || {};
+      await ref.set({ shiftStart: r.s, shiftEnd: r.e, friStart: r.fs, friEnd: r.fe }, { merge: true });
+      await audit('sab', { s: old.shiftStart, e: old.shiftEnd, fs: old.friStart, fe: old.friEnd }, r, 'Blue Khata se duty');
+      cfgCache = null; blueStatAt = 0;
+      return { ok: true, all: r };
+    }
+    const phone = String(b.phone || '').slice(0, 20), acc = phone ? (await db.doc(`${BIZ}/staffAccounts/${phone}`).get()).data() : null;
+    if (!acc) return { ok: false, err: 'staff' };
+    const ref = db.doc(`${BIZ}/staffSchedules/${phone}`), old = (await ref.get()).data() || null;
+    if (b.reset) {
+      await ref.set({ phone, useDefaultShift: true }, { merge: true });
+      await audit(phone, old, { useDefaultShift: true }, 'Blue Khata: sab wali duty');
+      blueStatAt = 0; return { ok: true, name: acc.name || '' };
+    }
+    const r = pick(b.own); if (!r || !r.s || !r.e) return { ok: false, err: 'time' };
+    if (r.s === r.e) return { ok: false, err: 'same' };
+    await ref.set({ phone, useDefaultShift: false, shiftStart: r.s, shiftEnd: r.e, friStart: r.fs, friEnd: r.fe }, { merge: true });
+    await audit(phone, old, r, 'Blue Khata: apni duty');
+    blueStatAt = 0;
+    return { ok: true, name: acc.name || '', own: r };
+  }
+  // v257: 📅 mahine ki hazri (Blue Khata larke ke khate ka calendar / report) — sirf parhna. month {ym: 'YYYY-MM'}
+  if (a === 'month') {
+    const ym = /^\d{4}-\d\d$/.test(String(b.ym || '')) ? String(b.ym) : date.slice(0, 7);
+    const [cfg, staff, schedules, attendance, requests] = await Promise.all([config(), rows('staffAccounts'), schedulesMap(),
+      rows('staffAttendance', col('staffAttendance').where('date', '>=', ym + '-01').where('date', '<=', ym + '-31')),
+      rows('staffRequests', col('staffRequests').where('kind', '==', 'leave'))]);
+    return { ok: true, g: monthGrid({ staff, attendance, requests, schedules, config: cfg, ym, today: date, nowMin: pkMinutes() }) };
   }
   return { ok: false, err: 'a' };
 }

@@ -1878,3 +1878,17 @@ request WhatsApp par, main reply mein OK · link par selfie = hazri pakki · haz
 - functions/logic.js blueSummary row: sf (selfie wali) · of (chhutti selfie) · v (via) · r (role = card par 'kaam').
 - Card / scan / WhatsApp / warning / kaam ka reminder sab Blue Khata repo mein (hazri.js · pc/hz-card.js · h.html). Hazri app ki koi screen nahi badli (version v254 hi).
 - Test: /tmp naqli Firestore (in card -> selfie -> co -> had -> out selfie -> unin mana -> summary -> ghalat chaabi 403) PASS. Asal Firebase par nahi.
+
+
+== v257 + functions v257 (1 Dec 2026) — Juma ki duty + Blue Khata se duty + mahine ka calendar data ==
+Malik (30 Nov): 'Duty ka time set karo · Friday ki duty ka time alehda · har larke ka apna · larkon ke khate mein month-wise calendar (aaya / chutti / nahi aaya / aadha din)'.
+- core.js onDate(schedule, date): Juma (weekday 5) + friStart / friEnd = us din ki duty; wkStart / wkEnd mein hafte wali yaad, Juma ke ilawa din = wapas (baar baar lagao to bhi wahi).
+  Din na diya ho = jaisi hai waisi (statusFor ke andar lateMinutes(attendance bina date) Juma wali na mitaye).
+  Lagaya: statusFor · lateMinutes (att.date) · checkoutDue · checkoutLock · halfSchedule(schedule, half, date) (aadhi duty ke baad fri / wk saaf).
+  resolveSchedule: sab wali duty = config.friStart / friEnd · apni duty (useDefaultShift false) = own.friStart || config ka Juma.
+- data.js scheduleFor(phone, date) · staffview aaj ki duty (Juma ho to Juma wali). Hazri app ki koi screen nahi badli (Juma ka khana sirf Blue Khata se).
+- functions logic.js scheduleFor(config, own, date) (Juma) — notArrived / checkoutPending / blueSummary / handleCheckIn / blueAct in sab din ke saath.
+- functions bluein naye a:
+  · sched {all:{s,e,fs,fe}} -> staffConfig/main shiftStart / shiftEnd / friStart / friEnd · {phone, own:{…}} -> staffSchedules useDefaultShift false · {phone, reset:1} = sab wali. staffAudit 'duty (Blue Khata)'.
+  · month {ym} -> monthGrid: har larka {p, n, r, a, d (har din ek harf P L H C A O B W -), t [[din, aaya, gaya, minute, late]], own} + cfg. Sirf parhna.
+- Test: /tmp/fri.mjs (Juma late / due / aadhi / apni duty) + monthGrid namoona PASS; npm test 6 fail = pehle se (baseline wahi 6). Asal Firebase par nahi.

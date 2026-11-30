@@ -1,7 +1,7 @@
 // core.js — Noor Traders Hazri + Salary
 // Sirf hisab-kitab. Yahan na DOM hai na Firebase, is liye ye file Node mein test hoti hai.
 
-export const APP_VERSION = 'v254';
+export const APP_VERSION = 'v257';
 export const TZ = 'Asia/Karachi';
 export const BUSINESS_ID = 'noor-traders';
 export const SHOP = { name: 'Noor Traders Gulyana', lat: 32.7979125, lng: 73.956984375, radius: 200 };
@@ -159,10 +159,21 @@ export function resolveSchedule(config = {}, own = null) {
   const base = { grace: 10, weeklyOff: [], ...DEFAULT_CONFIG, ...config };
   if (!own) return base;
   const merged = { ...base, ...own };
-  if (own.useDefaultShift !== false) { merged.shiftStart = base.shiftStart; merged.shiftEnd = base.shiftEnd; merged.grace = base.grace; }
+  if (own.useDefaultShift !== false) { merged.shiftStart = base.shiftStart; merged.shiftEnd = base.shiftEnd; merged.grace = base.grace; merged.friStart = base.friStart; merged.friEnd = base.friEnd; }
+  else { merged.friStart = own.friStart || base.friStart || ''; merged.friEnd = own.friEnd || base.friEnd || ''; }   // v257: apni duty mein Juma na likha ho = dukaan wala Juma
   merged.grace = Number(merged.grace ?? 10);
   merged.weeklyOff = Array.isArray(merged.weeklyOff) ? merged.weeklyOff.map(Number) : [];
   return merged;
+}
+/** v257 (malik 30 Nov: 'Friday ki duty ka time alehda'): us din ki duty — Juma (weekday 5) ho aur friStart / friEnd likha ho to wohi.
+ *  Baar baar lagao to bhi wahi (wkStart / wkEnd = asal hafte wali duty yaad); Juma ke ilawa din = wapas hafte wali. */
+export function onDate(schedule = {}, date) {
+  if (!schedule || !date || !isDate(date)) return schedule;   // din na pata = jaisi hai waisi (pehle se lagi Juma wali bhi)
+  const ws = schedule.wkStart ?? schedule.shiftStart, we = schedule.wkEnd ?? schedule.shiftEnd;
+  if (weekday(date) === 5 && (schedule.friStart || schedule.friEnd))
+    return { ...schedule, wkStart: ws, wkEnd: we, shiftStart: schedule.friStart || ws, shiftEnd: schedule.friEnd || we };
+  if (schedule.wkStart !== undefined || schedule.wkEnd !== undefined) return { ...schedule, shiftStart: ws, shiftEnd: we };
+  return schedule;
 }
 /** Shift kitne minute ki hai (raat ki shift bhi). shiftEnd na ho to null. */
 export function shiftMinutes(schedule = {}) {
@@ -173,6 +184,7 @@ export function shiftMinutes(schedule = {}) {
 }
 export function isClosed(schedule = {}, date) { return (schedule.closedDays || []).some(d => d?.date === date); }
 export function lateMinutes(att, schedule = {}) {
+  schedule = onDate(schedule, att?.date);   // v257: Juma ki duty
   const actual = parseTime(att?.checkIn), start = parseTime(schedule.shiftStart);
   if (actual == null) return 0;
   if (start == null) return Math.max(0, Number(att.minutesLate || 0));
@@ -195,13 +207,16 @@ export function leaveFor(requests = [], phone, date) {
   return list.sort((a, b) => (b.reviewedAt || b.createdAt || 0) - (a.reviewedAt || a.createdAt || 0))[0] || null;
 }
 /** Aadhi chutti wale din ki duty: subah ki chutti = duty aadhe din se shuru; shaam ki = aadhe din par khatam. */
-export function halfSchedule(schedule = {}, half = '') {
+export function halfSchedule(schedule = {}, half = '', date = '') {
+  if (date) schedule = onDate(schedule, date);   // v257: Juma ki aadhi duty Juma ke waqt se
   if (!half) return schedule;
   const start = parseTime(schedule.shiftStart) ?? 540, dur = shiftMinutes(schedule) || 600, mid = (start + Math.round(dur / 2)) % 1440;
   const t = String(Math.floor(mid / 60)).padStart(2, '0') + ':' + String(mid % 60).padStart(2, '0');
-  return half === 'am' ? { ...schedule, shiftStart: t } : { ...schedule, shiftEnd: t };
+  const done = { ...schedule, friStart: '', friEnd: '' }; delete done.wkStart; delete done.wkEnd;   // v257: aadhi duty pakki — baad ka onDate na badle
+  return half === 'am' ? { ...done, shiftStart: t } : { ...done, shiftEnd: t };
 }
 export function statusFor({ account = {}, attendance = {}, requests = [], date, schedule = {}, today = pkDate(), nowMin = pkMinutes() }) {
+  schedule = onDate(schedule, date);   // v257
   const lv = leaveFor(requests, account.phone, date);
   if (attendance?.checkIn) {
     if (lv?.half) return 'half';
@@ -223,6 +238,7 @@ export function statusFor({ account = {}, attendance = {}, requests = [], date, 
 /** Check-in hai, check-out nahi, aur shift khatam ho chuki. */
 export function checkoutDue(a = {}, schedule = {}, now = Date.now()) {
   if (!a.checkIn || a.checkOut || !isDate(a.date)) return false;
+  schedule = onDate(schedule, a.date);   // v257
   const day = Date.parse(a.date + 'T00:00:00+05:00');
   const end = parseTime(schedule.shiftEnd);
   if (end == null) return now >= day + 86400000;
@@ -240,6 +256,7 @@ export function earlyFor(requests = [], phone, date) {
  */
 export function checkoutLock(a = {}, schedule = {}, { requests = [], phone = a.phone, now = Date.now(), on = true } = {}) {
   if (!on || !a?.checkIn || a.checkOut || !isDate(a.date)) return null;
+  schedule = onDate(schedule, a.date);   // v257
   if ((schedule.weeklyOff || []).map(Number).includes(weekday(a.date)) || isClosed(schedule, a.date)) return null;
   const lv = leaveFor(requests, phone, a.date);
   if (lv && !lv.half) return null;
@@ -275,7 +292,7 @@ export function dayRows({ staff = [], attendance = [], requests = [], schedules 
     const schedule = resolveSchedule(config, schedules.get(account.phone));
     const a = byPhone.get(account.phone) || {};
     const status = statusFor({ account, attendance: a, requests, date, schedule, today, nowMin });
-    const leave = leaveFor(requests, account.phone, date), sch = halfSchedule(schedule, leave?.half || '');
+    const leave = leaveFor(requests, account.phone, date), sch = halfSchedule(schedule, leave?.half || '', date);
     return { account, a, schedule, leave, status, late: a.checkIn && status !== 'half' ? lateMinutes(a, sch) : 0, due: checkoutDue(a, sch, now), minutes: workMinutes(a) };
   });
 }
@@ -293,7 +310,7 @@ export function monthSummary({ account, attendance = [], requests = [], schedule
     const a = byDate.get(date) || {};
     const status = statusFor({ account, attendance: a, requests, date, schedule, today, nowMin });
     const leave = leaveFor(requests, account.phone, date);
-    return { date, a, status, leave, late: a.checkIn && status !== 'half' ? lateMinutes(a, halfSchedule(schedule, leave?.half || '')) : 0, minutes: workMinutes(a) };
+    return { date, a, status, leave, late: a.checkIn && status !== 'half' ? lateMinutes(a, halfSchedule(schedule, leave?.half || '', date)) : 0, minutes: workMinutes(a) };
   });
   const count = countStatuses(days);
   const totalMin = days.reduce((n, d) => n + (d.minutes || 0), 0);

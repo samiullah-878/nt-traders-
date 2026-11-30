@@ -15,7 +15,7 @@ export function createStaffView({ data, rerender, logout, checkUpdate, install }
   const savedTab = (() => { try { const t = localStorage.getItem(TAB_KEY); return ['hazri', 'salary', 'request'].includes(t) ? t : 'hazri'; } catch { return 'hazri'; } })();
   const ui = { tab: savedTab, month: pkDate().slice(0, 7), step: '', stage: '', reqKind: 'leave' };
   const me = () => S.account || { phone: S.phone, name: '' };
-  const schedule = () => data.scheduleFor(S.phone);
+  const schedule = () => data.scheduleFor(S.phone, pkDate());   // v257: aaj Juma = Juma ki duty
   const closedToday = () => !openRecord(S.myAttendance) && !S.myAttendance.some(a => a.date === pkDate()) && (S.config.closedDays || []).some(d => d.date === pkDate());
   const summary = month => monthSummary({ account: me(), attendance: S.myAttendance, requests: S.requests, schedule: schedule(), month, today: pkDate(), nowMin: pkMinutes() });
 

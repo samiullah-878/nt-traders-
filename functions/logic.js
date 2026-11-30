@@ -21,12 +21,17 @@ export function parseTime(v) {
 }
 export const fmt12 = min => `${(Math.floor(min / 60) % 12) || 12}:${pad(min % 60)} ${min < 720 ? 'am' : 'pm'}`;
 /** Us staff ki duty (apni ho to apni, warna sab wali). */
-export function scheduleFor(config = {}, own = null) {
-  const base = { shiftStart: config.shiftStart || '09:15', shiftEnd: config.shiftEnd || '', grace: Number(config.grace ?? 10) };
-  if (!own || own.useDefaultShift !== false) return { ...base, weeklyOff: (own?.weeklyOff || []).map(Number) };
-  return { shiftStart: own.shiftStart || base.shiftStart, shiftEnd: own.shiftEnd || base.shiftEnd, grace: Number(own.grace ?? base.grace), weeklyOff: (own.weeklyOff || []).map(Number) };
-}
 export const weekday = date => new Date(date + 'T12:00:00Z').getUTCDay();
+/** v257 (malik 30 Nov: 'Friday ki duty ka time alehda'): date = Juma (5) ho aur Juma ka waqt likha ho to wohi. Apni duty mein Juma na likha ho = dukaan wala Juma. */
+export function scheduleFor(config = {}, own = null, date = '') {
+  const base = { shiftStart: config.shiftStart || '09:15', shiftEnd: config.shiftEnd || '', grace: Number(config.grace ?? 10) };
+  const mine = !own || own.useDefaultShift !== false;
+  const s = mine ? { ...base, weeklyOff: (own?.weeklyOff || []).map(Number) }
+    : { shiftStart: own.shiftStart || base.shiftStart, shiftEnd: own.shiftEnd || base.shiftEnd, grace: Number(own.grace ?? base.grace), weeklyOff: (own.weeklyOff || []).map(Number) };
+  const fs = (!mine && own.friStart) || config.friStart || '', fe = (!mine && own.friEnd) || config.friEnd || '';
+  if (date && /^\d{4}-\d\d-\d\d$/.test(date) && weekday(date) === 5 && (fs || fe)) return { ...s, shiftStart: fs || s.shiftStart, shiftEnd: fe || s.shiftEnd };
+  return s;
+}
 const onLeave = (requests, phone, date) => requests.some(r => r.phone === phone && r.kind === 'leave' && r.status === 'approved' && r.date <= date && (r.to || r.date) >= date && !r.half);
 /** Duty ke X minute baad bhi jo nahi aaye (chutti, weekly off, dukaan band aur join se pehle wale nahi ginte). */
 export function notArrived({ staff = [], attendance = [], requests = [], schedules = {}, config = {}, date, nowMin, after = 30 }) {
@@ -37,7 +42,7 @@ export function notArrived({ staff = [], attendance = [], requests = [], schedul
     .filter(s => !(s.joinDate && date < s.joinDate))
     .filter(s => !onLeave(requests, s.phone, date))
     .filter(s => {
-      const sch = scheduleFor(config, schedules[s.phone]);
+      const sch = scheduleFor(config, schedules[s.phone], date);
       if ((sch.weeklyOff || []).includes(weekday(date))) return false;
       const start = parseTime(sch.shiftStart);
       return start != null && nowMin >= start + after && nowMin < start + after + 20;
@@ -49,7 +54,7 @@ export function checkoutPending({ staff = [], attendance = [], schedules = {}, c
   const byPhone = new Map(staff.map(s => [s.phone, s]));
   return attendance.filter(a => a.date === date && a.checkIn && !a.checkOut && byPhone.has(a.phone))
     .filter(a => {
-      const sch = scheduleFor(config, schedules[a.phone]), end = parseTime(sch.shiftEnd);
+      const sch = scheduleFor(config, schedules[a.phone], date), end = parseTime(sch.shiftEnd);
       if (end == null) return false;
       return nowMin >= end + after && nowMin < end + after + 20;
     })
@@ -80,7 +85,7 @@ export function blueSummary({ staff = [], attendance = [], requests = [], schedu
   const att = new Map(attendance.filter(a => a.date === date).map(a => [a.phone, a]));
   const hm = ms => { const m = pkMinutes(new Date(Number(ms))); return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
   const rows = staff.filter(s => s && s.active !== false && !(s.joinDate && date < s.joinDate)).map(s => {
-    const sch = scheduleFor(config, schedules[s.phone]), a = att.get(s.phone) || null;
+    const sch = scheduleFor(config, schedules[s.phone], date), a = att.get(s.phone) || null;
     const lv = requests.find(r => r.phone === s.phone && r.kind === 'leave' && r.status === 'approved' && r.date <= date && (r.to || r.date) >= date);
     const r = { n: String(s.name || s.phone || '').slice(0, 40), p: String(s.phone || ''), s: String(sch.shiftStart || ''), e: String(sch.shiftEnd || '') };   // v252: p = phone (PC larke ka code isi se banata hai)
     if (a?.checkIn) { r.i = String(a.checkIn).slice(0, 10); const l = lateOnCheckIn({ attendance: a, schedule: sch, requests, date }); if (l) r.l = l; }
@@ -104,4 +109,42 @@ export function blueSummary({ staff = [], attendance = [], requests = [], schedu
       : r.kind === 'early' ? 'Jaldi check-out ' + (r.checkOut || '') : r.via === 'outside' ? 'Bahar se check-out ' + (r.checkOut || '') : String(r.kind || 'request') + ' ' + (r.date || '')).trim().slice(0, 60),
     String(r.reason || '').slice(0, 60)]);
   return { v: 1, d: date, at: now, closed: closed ? 1 : 0, rows, rq };
+}
+
+/** v257: 📅 Blue Khata ke larkon ke khate ka calendar — ek mahine ki har din ki haalat (hazri app ke statusFor jaisa qaida).
+ *  d = har din ka ek harf: P aaya · L late · H aadhi chutti (aaya) · C chutti · A nahi aaya · O weekly off · B dukaan band · W abhi intezar (aaj) · - aage / join se pehle
+ *  t = [[din, aaya, gaya, kaam ke minute, late minute]] · own = apni duty {s, e, fs, fe} (sab wali ho to null). Phone sirf PC ke liye (code banane ko). */
+export function monthGrid({ staff = [], attendance = [], requests = [], schedules = {}, config = {}, ym, today = pkDate(), nowMin = pkMinutes() }) {
+  if (!/^\d{4}-\d\d$/.test(String(ym || ''))) return null;
+  const [Y, M] = ym.split('-').map(Number), days = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+  const closed = new Set((config.closedDays || []).map(d => d?.date).filter(Boolean));
+  const att = new Map(); for (const a of attendance) if (a && a.phone && String(a.date || '').startsWith(ym)) att.set(a.phone + '|' + a.date, a);
+  const lvOf = (phone, date) => requests.filter(r => r.phone === phone && r.kind === 'leave' && r.status === 'approved' && r.date <= date && (r.to || r.date) >= date)
+    .sort((a, b) => (b.reviewedAt || b.createdAt || 0) - (a.reviewedAt || a.createdAt || 0))[0] || null;
+  const mins = a => { const i = parseTime(a.checkIn), o = parseTime(a.checkOut); if (i == null || o == null) return 0; let d = o - i; if (d < 0) d += 1440; return d > 0 && d <= 960 ? d : 0; };
+  const has = new Set(attendance.filter(a => String(a?.date || '').startsWith(ym)).map(a => a.phone));
+  const rows = staff.filter(s => s && s.phone && (s.active !== false || has.has(s.phone))).map(s => {
+    const own = schedules[s.phone], mineOwn = own && own.useDefaultShift === false;
+    let d = ''; const t = [];
+    for (let i = 1; i <= days; i++) {
+      const date = `${ym}-${pad(i)}`, sch = scheduleFor(config, own || null, date), a = att.get(s.phone + '|' + date), lv = lvOf(s.phone, date);
+      let c;
+      if (a?.checkIn) {
+        const start = parseTime(sch.shiftStart), came = parseTime(a.checkIn), late = start == null || came == null ? 0 : Math.max(0, came - start);
+        c = lv?.half ? 'H' : late > Number(sch.grace ?? 10) ? 'L' : 'P';
+        t.push([i, String(a.checkIn).slice(0, 5), String(a.checkOut || '').slice(0, 5), mins(a), lv?.half ? 0 : late]);
+      } else if (date > today || (s.joinDate && date < s.joinDate)) c = '-';
+      else if (closed.has(date)) c = 'B';
+      else if (lv && !lv.half) c = 'C';
+      else if ((sch.weeklyOff || []).includes(weekday(date))) c = 'O';
+      else if (date === today) {
+        const start = parseTime(lv?.half === 'am' ? '' : sch.shiftStart);
+        c = start != null && nowMin <= start + Number(sch.grace ?? 10) ? 'W' : 'A';
+      } else c = 'A';
+      d += c;
+    }
+    return { p: String(s.phone), n: String(s.name || s.phone).slice(0, 40), r: String(s.role || '').slice(0, 24), a: s.active === false ? 0 : 1, d, t,
+      own: mineOwn ? { s: own.shiftStart || '', e: own.shiftEnd || '', fs: own.friStart || '', fe: own.friEnd || '' } : null };
+  });
+  return { ym, days, cfg: { s: config.shiftStart || '09:15', e: config.shiftEnd || '', fs: config.friStart || '', fe: config.friEnd || '', g: Number(config.grace ?? 10) }, rows };
 }

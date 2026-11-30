@@ -1,6 +1,6 @@
 {
-  "version": "v254",
+  "version": "v257",
   "variant": "Production",
-  "buildDate": "2026-11-15",
-  "notes": "Malik / manager ka panel chhota: ek screen par 8+ larke, upar 🔔 (requests / notifications) aur ⋮ (baqi kaam), larke ki line par tap = tafseel. Urdu ki line sirf mulazim ke page par. Rules wahi (v244)."
+  "buildDate": "2026-12-01",
+  "notes": "Juma (Friday) ki alag duty: friStart / friEnd ho to Juma ko late / chhutti / Check-Out usi waqt se (sab ki aur har larke ki apni). Duty ka waqt Blue Khata ke Hazri ⋮ ⏰ se bhi badal sakte hain. Screens wahi."
 }
