@@ -5,7 +5,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest } from 'firebase-functions/v2/https';
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual, createHash } from 'node:crypto';
 import { logger } from 'firebase-functions';
 import { pkDate, pkMinutes, parseTime, fmt12, scheduleFor, notArrived, checkoutPending, breaksOverdue, lateOnCheckIn, list, blueSummary, monthGrid } from './logic.js';
 
@@ -365,6 +365,22 @@ async function blueAct(b) {
       await resync(); return { ok: true, name, role };
     }
     return { ok: false, err: 'a' };
+  }
+  // v259 (malik 1 Dec: 'sab larkon ki selfie bhi saath mein aaye · card print par bhi'): Blue Khata (PC hz-card) ko larkon ki profile tasveer —
+  //   sirf BADLI hui. pics {have: {phone: sig}} -> {ok, pics: [{p, s, im}], all: [[phone, sig]], more}. Sirf parhna (staffAccounts.photo), kuch nahi likhta.
+  if (a === 'pics') {
+    const have = b.have && typeof b.have === 'object' ? b.have : {};
+    const all = [], pics = []; let bytes = 0, more = 0;
+    for (const s of await rows('staffAccounts')) {
+      const p = String(s.phone || s.id || '').replace(/[^0-9]/g, ''), im = String(s.photo || '');
+      if (p.length < 10 || s.active === false || !/^data:image\/(jpeg|png|webp);base64,/.test(im) || im.length > 700000) continue;
+      const sig = createHash('sha1').update(im).digest('hex').slice(0, 16);
+      all.push([p, sig]);
+      if (have[p] === sig) continue;
+      if (bytes + im.length > 2000000) { more = 1; continue; }
+      pics.push({ p, s: sig, im }); bytes += im.length;
+    }
+    return { ok: true, pics, all, more };
   }
   // v257: 📅 mahine ki hazri (Blue Khata larke ke khate ka calendar / report) — sirf parhna. month {ym: 'YYYY-MM'}
   if (a === 'month') {

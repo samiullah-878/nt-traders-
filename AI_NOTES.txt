@@ -1900,3 +1900,9 @@ Malik (30 Nov): 'Duty ka time set karo · Friday ki duty ka time alehda · har l
   (Blue Khata ka khulasa foran — bluein ka instance alag hai, onHazriWrite staffAccounts nahi sunta). Number badalna nahi (hazri app ka qaida). Purani hazri / tankhwah nahi chhooti.
   Pehle se na ho = del {ok, gone 1}.
 - Blue Khata (PC hz-card v1.2) hukum bhejta hai, khata Blue Khata ki app hatati / band karti hai. Hazri app ki screens nahi badli. Test: node --check; asal Firebase par nahi.
+
+=== functions v259 (1 Dec 2026 raat) — bluein 'pics' (Blue Khata mein larkon ki tasveer) ===
+- Malik: 'SB larko ke selfies bi sath m aiya' (Blue Khata Hazri list / scan / cards / khate / card print par).
+- bluein {a:'pics', have:{phone: sig}} -> staffAccounts.photo (sirf data:image jpeg/png/webp, < 700k, active) ka sha1 sig (16 harf); sirf badli tasveerein wapas
+  {pics:[{p, s, im}], all:[[p, s]], more} — 2 MB fi call (more 1 = Blue Khata agla chakkar). Sirf parhna, hazri app mein kuch nahi likhta.
+- Blue Khata PC hz-card v1.3 har 30 min bulata hai -> Blue Khata ki hzPic/<code> (number nahi). Hazri app ki screens nahi badli. Test: node --check + PC fake test; asal Firebase par nahi.
