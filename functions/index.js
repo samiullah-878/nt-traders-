@@ -340,6 +340,32 @@ async function blueAct(b) {
     blueStatAt = 0;
     return { ok: true, name: acc.name || '', own: r };
   }
+  // v258 (malik 1 Dec: 'Cards par larke ka edit / delete — khata bhi saath'): Blue Khata ke Hazri ⋮ 🪪 Cards se (sirf malik, PC hz-card ke zariye).
+  //   staff {phone, op: 'ed', name, role} | {phone, op: 'del'} — WAHI likhai jo hazri app ka saveStaff / deleteStaff (staffAccounts + staff + staffSchedules)
+  //   + staffAudit. Number badalna nahi (hazri app ka qaida). Purani hazri / tankhwah ke record (staffAttendance waghera) nahi chhoote. Phir Blue Khata ko taza khulasa.
+  if (a === 'staff') {
+    const phone = String(b.phone || '').replace(/[^0-9]/g, '').slice(0, 15);
+    if (phone.length < 10) return { ok: false, err: 'staff' };
+    const aref = db.doc(`${BIZ}/staffAccounts/${phone}`), acc = (await aref.get()).data() || null;
+    const audit = (type, before, after, reason) => col('staffAudit').add({ type, target: phone, before: JSON.stringify(before ?? null), after: JSON.stringify(after ?? null), reason, by: 'blue-khata', byName: by, at: now });
+    const resync = async () => { blueStatAt = 0; try { await blueSync(true); } catch (error) { logger.error('blue khata', error); } };
+    if (b.op === 'del') {
+      if (!acc) return { ok: true, name: '', gone: 1 };
+      const bt = db.batch(); bt.delete(aref); bt.delete(db.doc(`${BIZ}/staff/${phone}`)); bt.delete(db.doc(`${BIZ}/staffSchedules/${phone}`)); await bt.commit();
+      await audit('staff delete', { name: acc.name || '', role: acc.role || '' }, null, 'Blue Khata Cards se delete');
+      await resync(); return { ok: true, name: acc.name || '' };
+    }
+    if (b.op === 'ed') {
+      if (!acc) return { ok: false, err: 'staff' };
+      const name = String(b.name || '').trim().slice(0, 60), role = String(b.role || '').trim().slice(0, 40) || 'Staff';
+      if (!name) return { ok: false, err: 'name' };
+      const patch = { name, role, updatedAt: now };
+      const bt = db.batch(); bt.set(aref, patch, { merge: true }); bt.set(db.doc(`${BIZ}/staff/${phone}`), patch, { merge: true }); await bt.commit();
+      await audit('staff naam / kaam', { name: acc.name || '', role: acc.role || '' }, { name, role }, 'Blue Khata Cards se badla');
+      await resync(); return { ok: true, name, role };
+    }
+    return { ok: false, err: 'a' };
+  }
   // v257: 📅 mahine ki hazri (Blue Khata larke ke khate ka calendar / report) — sirf parhna. month {ym: 'YYYY-MM'}
   if (a === 'month') {
     const ym = /^\d{4}-\d\d$/.test(String(b.ym || '')) ? String(b.ym) : date.slice(0, 7);

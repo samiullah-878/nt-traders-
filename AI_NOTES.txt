@@ -1892,3 +1892,11 @@ Malik (30 Nov): 'Duty ka time set karo · Friday ki duty ka time alehda · har l
   · sched {all:{s,e,fs,fe}} -> staffConfig/main shiftStart / shiftEnd / friStart / friEnd · {phone, own:{…}} -> staffSchedules useDefaultShift false · {phone, reset:1} = sab wali. staffAudit 'duty (Blue Khata)'.
   · month {ym} -> monthGrid: har larka {p, n, r, a, d (har din ek harf P L H C A O B W -), t [[din, aaya, gaya, minute, late]], own} + cfg. Sirf parhna.
 - Test: /tmp/fri.mjs (Juma late / due / aadhi / apni duty) + monthGrid namoona PASS; npm test 6 fail = pehle se (baseline wahi 6). Asal Firebase par nahi.
+
+== functions v258 (1 Dec 2026) — Blue Khata Cards se larka ✏️ / 🗑 ==
+- Malik (Blue Khata Hazri ⋮ 🪪 Cards): 'yahan edit aur delete ka option larke ka — aur khata bhi delete ho jaye saath hi'.
+- functions bluein naya a: staff {phone, op: 'ed', name, role} -> staffAccounts + staff (merge name / role / updatedAt) · {phone, op: 'del'} -> staffAccounts + staff
+  + staffSchedules delete (WAHI jo hazri app ka saveStaff / deleteStaff karta hai) + staffAudit ('staff naam / kaam' / 'staff delete', by blue-khata). Phir blueSync(true)
+  (Blue Khata ka khulasa foran — bluein ka instance alag hai, onHazriWrite staffAccounts nahi sunta). Number badalna nahi (hazri app ka qaida). Purani hazri / tankhwah nahi chhooti.
+  Pehle se na ho = del {ok, gone 1}.
+- Blue Khata (PC hz-card v1.2) hukum bhejta hai, khata Blue Khata ki app hatati / band karti hai. Hazri app ki screens nahi badli. Test: node --check; asal Firebase par nahi.
